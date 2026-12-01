@@ -1,2 +1,3 @@
 User-agent: *
 Disallow: /card.html
+Disallow: /hud-SRvG3MMTBna1LBLt/
