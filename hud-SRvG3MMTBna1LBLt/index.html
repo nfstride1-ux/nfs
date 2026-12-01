@@ -45,11 +45,42 @@ input[type=text]{flex:1;min-width:0;border-radius:8px;border:1px solid var(--lin
 .tag.sent{background:rgba(52,211,153,.15);color:var(--ok)}
 .tag.overdue{background:rgba(251,113,133,.15);color:var(--bad)}
 .tag.stale{background:rgba(251,191,36,.15);color:var(--warn)}
+.tag.stalled{background:#dc2626;color:#fff;letter-spacing:.06em;text-transform:uppercase}
+.tag.nochk{background:rgba(34,211,238,.12);color:var(--neon);border:1px solid var(--neon)}
+.tag.readok{background:rgba(29,78,216,.35);color:#cfe0ff}
+.wait{font-size:12px;color:var(--muted);margin-top:4px}
+.card.stalledc{border-left-color:#dc2626}
+.item.stalledi{border-left:3px solid #dc2626;padding-left:8px}
 .item{padding:8px 0;border-top:1px solid var(--line)}
 .item:first-of-type{border-top:0}
 .err{color:var(--bad);font-size:13px;margin-top:6px}
 .lock{padding:40px 16px;text-align:center}
-@media (min-width:700px){ .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px} .grid .wide{grid-column:1/-1} }
+.strip{display:grid;grid-template-columns:1fr;gap:10px;margin:0 0 12px}
+.strip .sec{margin:0;padding:10px 12px}
+.strip .line{font-size:16px;font-weight:700;line-height:1.35}
+.strip .acts{margin-top:8px}
+.strip .acts textarea{min-height:64px;margin-top:6px}
+.strip .acts .row{margin-top:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;background:#0b1f3a;border:1px solid var(--line);border-radius:999px;padding:2px 8px;margin:4px 6px 0 0;font-size:12px}
+.chip button{border:0;background:none;color:var(--neon);cursor:pointer;padding:0;font:inherit}
+.asks{display:grid;grid-template-columns:1fr;column-gap:12px}
+@media (min-width:900px){
+  .strip{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .asks{grid-template-columns:1fr 1fr}
+}
+@media (min-width:700px) and (max-width:1099px){
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .grid .wide{grid-column:1/-1}
+}
+@media (min-width:1100px) and (max-width:1599px){
+  .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .grid .wide{grid-column:span 2}
+}
+@media (min-width:1600px){
+  .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+  .grid .wide{grid-column:span 2}
+}
+
 </style>
 </head>
 <body>
@@ -77,7 +108,7 @@ function perthLabel(iso){
   return d.toLocaleString("en-AU",{timeZone:"Australia/Perth", weekday:"short", day:"numeric", month:"short", hour:"numeric", minute:"2-digit"})+" Perth";
 }
 const $ = (s,e=document) => e.querySelector(s);
-let state = {snapshot:null, answers:[], loading:false, error:"", drafts:{}, listenKey:null, speaking:false};
+let state = {snapshot:null, answers:[], loading:false, error:"", drafts:{}, pending:{}, listenKey:null, speaking:false, busy:{}};
 
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]))}
 function money(n, cur="AUD"){ if(n==null||n==="") return "—";
@@ -116,9 +147,44 @@ async function loadState(){
   }
   render();
 }
-async function sendAnswer(ask, answer, isTest){
+async function uploadFile(askKey, file){
+  const fd=new FormData();
+  fd.append("k", token);
+  fd.append("action","upload");
+  fd.append("ask_key", askKey);
+  fd.append("file", file);
+  const r=await fetch(SUPABASE_URL+"/functions/v1/ceo-hud-file",{method:"POST",body:fd});
+  const text=await r.text();
+  let out=null; try{out=text?JSON.parse(text):null}catch(e){out={error:text}}
+  if(!r.ok || !out || !out.path) throw new Error((out&&out.error)||"Upload failed");
+  return {path:out.path,name:out.name,mime:out.mime,size:out.size,id:out.id};
+}
+function asAsk(item){
+  if(!item) return null;
+  return {
+    key:item.key,
+    bot:item.bot||"",
+    botId:item.botId||item.bot_id||"",
+    summary:item.question||item.summary||item.text||item.title||"",
+    askedAt:item.askedAt||item.asked_at||null
+  };
+}
+function findItem(key){
+  const s=state.snapshot||{};
+  if(s.one_move && s.one_move.key===key) return s.one_move;
+  for(const it of (s.on_fire&&s.on_fire.items)||[]) if(it.key===key) return it;
+  for(const ev of (s.calendar&&s.calendar.events)||[]) if(ev.key===key) return ev;
+  for(const a of s.asks||[]) if(a.key===key) return a;
+  return null;
+}
+async function sendAnswer(ask, answer, isTest, attachments){
+  ask=asAsk(ask);
+  if(!ask || !ask.key){ toast("Nothing to send."); return; }
   answer=String(answer||"").trim();
-  if(!answer){ toast("Type or speak an answer first."); return; }
+  if(!answer){ toast("Type or speak an answer first, or add a photo."); return; }
+  const busyKey=ask.key;
+  // sendItem may already hold the busy flag; do not return early.
+  state.busy[busyKey]=true;
   try{
     const out=await rpc("ceo_hud_submit_answer",{
       p_token:token,
@@ -128,18 +194,88 @@ async function sendAnswer(ask, answer, isTest){
       p_question:ask.summary||"",
       p_answer:answer,
       p_asked_at:ask.askedAt||null,
-      p_is_test:!!isTest || String(ask.key||'').startsWith('hud-e2e-')
+      p_is_test:!!isTest || String(ask.key||'').startsWith('hud-e2e-'),
+      p_attachments:attachments||[]
     });
     if(!out || !out.id) throw new Error("Save did not return an id");
     state.answers=state.answers.concat([{
-      id:out.id, ask_key:ask.key, bot:ask.bot, question:ask.summary, answer,
-      created_at:new Date().toISOString(), delivered_at:null, is_test:!!isTest
+      id:out.id, ask_key:ask.key, bot:ask.bot, bot_id:ask.botId, question:ask.summary, answer,
+      created_at:new Date().toISOString(), delivered_at:null, is_test:!!isTest,
+      attachments:attachments||[]
     }]);
     delete state.drafts[ask.key];
+    state.pending[ask.key]=[];
     render();
+    return out.id;
   }catch(e){
     toast("Could not send: "+e.message);
+  }finally{
+    delete state.busy[busyKey];
+    render();
   }
+}
+async function sendItem(item, preset){
+  item=item && item.key ? item : findItem(item);
+  if(!item || !item.key){ toast("Nothing to send."); return; }
+  const files=state.pending[item.key]||[];
+  const atts=[];
+  state.busy[item.key]=true;
+  render();
+  try{
+    for(const f of files){
+      atts.push(await uploadFile(item.key, f));
+    }
+    const text=String(preset||state.drafts[item.key]||"").trim() || (atts.length?"Photos attached.":"");
+    return await sendAnswer(item, text, false, atts);
+  }catch(e){
+    toast("Could not send: "+e.message);
+  }finally{
+    delete state.busy[item.key];
+    render();
+  }
+}
+async function runAction(item, act){
+  if(!item || !act || act.type==="link") return;
+  if(act.type==="button") return sendItem(item, act.answer);
+  if(act.type==="answer" || act.type==="upload") return sendItem(item);
+}
+function itemActions(item){
+  if(!item || !item.key) return "";
+  if(isCleared(item)) return `<div class="tag sent">Done</div>`;
+  if(isSent(item)) return `<div class="tag sent">Sent</div>`;
+  const acts=(item.actions&&item.actions.length)?item.actions:[{id:"answer",type:"answer",label:"Send"}];
+  const hasAnswer=acts.some(a=>a.type==="answer");
+  const hasUpload=acts.some(a=>a.type==="upload");
+  const busy=!!state.busy[item.key];
+  let html=`<div class="acts" data-item="${esc(item.key)}">`;
+  if(hasAnswer){
+    html+=`<textarea data-draft="${esc(item.key)}" placeholder="Write a reply" ${busy?"disabled":""}>${esc(state.drafts[item.key]||"")}</textarea>`;
+  }
+  if(hasUpload){
+    const accept=(acts.find(a=>a.type==="upload")||{}).accept||"image/*";
+    html+=`<input type="file" accept="${esc(accept)}" multiple hidden data-upload="${esc(item.key)}">`;
+    const files=state.pending[item.key]||[];
+    if(files.length){
+      html+=`<div>${files.map((f,i)=>`<span class="chip">${esc(f.name)} <button type="button" data-drop-file="${esc(item.key)}" data-idx="${i}" aria-label="Remove ${esc(f.name)}">×</button></span>`).join("")}</div>`;
+    }
+  }
+  html+=`<div class="row">`;
+  if(hasUpload){
+    const lab=(acts.find(a=>a.type==="upload")||{}).label||"Add photo";
+    html+=`<button type="button" class="ghost" data-pick="${esc(item.key)}" ${busy?"disabled":""}>${esc(lab)}</button>`;
+  }
+  for(const act of acts){
+    if(act.type==="link" && act.href){
+      html+=`<a class="btn ghost" data-link-action="${esc(act.id||"")}" href="${esc(act.href)}" target="_blank" rel="noopener">${esc(act.label||"Open")}</a>`;
+    }else if(act.type==="button"){
+      html+=`<button type="button" data-run="${esc(item.key)}" data-act-id="${esc(act.id||"")}" ${busy?"disabled":""}>${busy?"Sending…":esc(act.label||"Go")}</button>`;
+    }
+  }
+  if(hasAnswer || hasUpload){
+    html+=`<button type="button" data-send-item="${esc(item.key)}" ${busy?"disabled":""}>${busy?"Sending…":"Send"}</button>`;
+  }
+  html+=`</div></div>`;
+  return html;
 }
 function toast(msg){
   let el=$("#toast"); if(!el){el=document.createElement("div"); el.id="toast";
@@ -206,6 +342,25 @@ function isSent(ask){
   const rec=recOf(ask.key);
   return !!(rec && !rec.delivered_at);
 }
+function waitLine(w){
+  if(!w) return "";
+  return `<div class="wait">${w.stalled?`<span class="tag stalled">Stalled</span> `:""}${esc(w.label||"")}</div>`;
+}
+function isStalled(it){ return !!(it && it.wait && it.wait.stalled); }
+function srcOf(key){
+  return ((state.snapshot&&state.snapshot.sources)||[]).find(r=>r.key===key)||null;
+}
+function srcNote(key){
+  const r=srcOf(key);
+  if(!r) return "";
+  if(r.status==="ok") return `<div class="wait"><span class="tag readok">${esc(r.text)}</span></div>`;
+  return `<div class="wait"><span class="tag nochk">${esc(r.text)}</span></div>`;
+}
+function srcOk(key){ const r=srcOf(key); return !r || r.status==="ok"; }
+function sourcesSec(rows){
+  if(!rows||!rows.length) return `<p class="muted">This Sync did not list its sources.</p>`;
+  return rows.map(r=>`<div class="item"><b>${esc(r.label)}</b> <span class="tag ${r.status==="ok"?"readok":"nochk"}">${esc(r.text)}</span>${r.who?`<div class="small">Comes from ${esc(r.who)}</div>`:""}</div>`).join("");
+}
 function askCard(a){
   const sent=isSent(a), cleared=isCleared(a);
   const rec=recOf(a.key);
@@ -214,9 +369,10 @@ function askCard(a){
   const box=sent?"":`<div class="row"><input type="text" data-draft="${esc(a.key)}" value="${esc(state.drafts[a.key]||"")}" placeholder="Type my own answer" aria-label="Answer for ${esc(a.bot)}"><button type="button" class="mic ghost" data-mic="${esc(a.key)}" aria-label="Speak answer">${state.listenKey===a.key?"Listening…":"Mic"}</button><button type="button" data-sendown="${esc(a.key)}">Send</button></div>`;
   const tag=sent?`<span class="tag sent">Sent</span> <span class="small">Saved. It clears on Sync once the bot has it.</span>`:"";
   const maybe=a.status==="maybe answered"?`<span class="tag stale">Maybe answered earlier</span>`:"";
-  return `<div class="card${sent?" sent":(a.status==="maybe answered"?" maybe":"")}">
+  return `<div class="card${sent?" sent":(a.status==="maybe answered"?" maybe":"")}${isStalled(a)?" stalledc":""}">
     <div class="who"><span class="bot">${esc(a.bot||"Bot")}</span><span>${esc(a.asked_label||"")}</span></div>
     <div>${esc(a.summary||"")}</div>
+    ${waitLine(a.wait)}
     ${a.note?`<div class="small" style="margin-top:4px">${esc(a.note)}</div>`:""}
     <div style="margin-top:6px">${maybe} ${tag}</div>
     ${sent&&rec?`<div class="small" style="margin-top:6px">Your answer: ${esc(rec.answer)}</div>`:""}
@@ -242,21 +398,47 @@ function moneySec(m){
   } else {
     html+=`<div class="item"><b>Stripe</b><div class="small">${esc(stripe.note||"Stripe not connected yet.")}</div></div>`;
   }
+  html+=srcNote("stripe");
   const ads=m.ads||{};
   html+=`<div class="item"><b>Ad revenue</b><div class="small">${esc(ads.note||"Not connected.")}</div></div>`;
   return html;
 }
 function cashSec(c){
+  const note=srcNote("cash");
+  if(!srcOk("cash") && !((c&&c.items)||[]).length) return `<p class="muted">Bills not checked, so an empty list does not mean nothing is due.</p>${note}`;
+  return cashSec0(c)+note;
+}
+function cashSec0(c){
   if(!c || c.status==="waiting") return `<p class="muted">${esc((c&&c.note)||"Waiting on Accountant to publish a due and overdue list.")}</p>`;
   const items=c.items||[];
   if(!items.length) return `<p class="muted">Nothing due or overdue in the next ${c.window_days||7} days.</p><p class="small">From ${esc(c.source||"NFS Books")}${c.generated_at?" · list made "+esc(perthLabel(c.generated_at)):""}.</p>`;
-  let html=items.map(it=>`<div class="item"><span class="tag ${it.status==="overdue"?"overdue":"stale"}">${esc(it.status)}</span> <b>${esc(it.name)}</b> ${money(it.amount)} · ${esc(it.type||"")} ${esc(it.number||"")} · due ${esc(it.due_date)}${it.business?` · ${esc(it.business)}`:""}</div>`).join("");
+  let html=items.map(it=>`<div class="item${isStalled(it)?" stalledi":""}"><span class="tag ${it.status==="overdue"?"overdue":"stale"}">${esc(it.status)}</span> <b>${esc(it.name)}</b> ${money(it.amount)} · ${esc(it.type||"")} ${esc(it.number||"")} · due ${esc(it.due_date)}${it.business?` · ${esc(it.business)}`:""}${waitLine(it.wait)}</div>`).join("");
   html+=`<p class="small">From ${esc(c.source||"NFS Books")}${c.generated_at?" · list made "+esc(perthLabel(c.generated_at)):""}. Re-read on each Sync.</p>`;
   return html;
 }
 function listSec(rows, empty, fmt){
   if(!rows||!rows.length) return `<p class="muted">${esc(empty)}</p>`;
   return rows.map(fmt).join("");
+}
+function oneMoveSec(m){
+  if(!m || !m.text) return `<p class="muted">Nothing to show.</p>`;
+  return `<div class="line">${esc(m.text)}</div>${m.bot||m.why?`<div class="small">${[m.bot,m.why].filter(Boolean).map(esc).join(" · ")}</div>`:""}${waitLine(m.wait)}${itemActions(m)}`;
+}
+function fireSec(f){
+  const items=(f&&f.items)||[];
+  if(!items.length) return `<p class="muted">${esc((f&&f.note)||"Nothing on fire")}</p>`;
+  return items.map(it=>`<div class="item${isStalled(it)?" stalledi":""}" data-fire="${esc(it.key||"")}"><span class="tag ${it.kind==="overdue"?"overdue":"stale"}">${esc(it.kind||"urgent")}</span> ${esc(it.text)}${waitLine(it.wait)}${itemActions(it)}</div>`).join("");
+}
+function calSec(c){
+  const note=srcNote("calendar");
+  if(!srcOk("calendar") && !((c&&c.events)||[]).length) return `<p class="muted">Calendar not checked, so an empty list does not mean a free day.</p>${note}`;
+  return calSec0(c)+note;
+}
+function calSec0(c){
+  if(!c || (c.status && c.status!=="ok" && !(c.events||[]).length)) return `<p class="muted">${esc((c&&c.note)||"Today's calendar is not on this Sync.")}</p>`;
+  const ev=c.events||[];
+  if(!ev.length) return `<p class="muted">${esc(c.note||"Nothing on the calendar today.")}</p>`;
+  return ev.map(e=>`<div class="item"><b>${esc(e.time_label||"All day")}</b> · ${esc(e.title)}${itemActions(e)}</div>`).join("");
 }
 function render(){
   const root=$("#app");
@@ -287,30 +469,39 @@ function render(){
         <button type="button" id="sync">Sync</button>
       </div>
     </div>
+    <div class="strip">
+      <section class="sec"><h2>Today's one move</h2>${oneMoveSec(s.one_move)}</section>
+      <section class="sec"><h2>What's on fire</h2>${fireSec(s.on_fire)}</section>
+      <section class="sec"><h2>Today's calendar</h2>${calSec(s.calendar)}</section>
+    </div>
     <section class="sec lead">
       <h2>Needs your answer</h2>
       <div class="kpi">${openN}</div>
-      <div class="small">${openN===1?"question is":"questions are"} waiting · oldest first · business only${sentN?` · ${sentN} sent, waiting to clear`:""}</div>
-      ${asks.length?asks.map(askCard).join(""):`<p class="muted">Nothing waiting on you.</p>`}
+      <div class="small">${openN===1?"question is":"questions are"} waiting · stalled first, then oldest · business only${asks.filter(isStalled).length?` · <span class="tag stalled">${asks.filter(isStalled).length} stalled</span>`:""}${sentN?` · ${sentN} sent, waiting to clear`:""}</div>
+      ${asks.length?`<div class="asks">${asks.map(askCard).join("")}</div>`:`<p class="muted">Nothing waiting on you.</p>`}
     </section>
     <div class="grid">
       <section class="sec"><h2>Money coming in</h2>${moneySec(s.money)}</section>
       <section class="sec"><h2>7-day cash</h2>${cashSec(s.cash)}</section>
       <section class="sec wide"><h2>Recently completed</h2>${listSec(s.completed,"Nothing shipped to show.", r=>`<div class="item"><b>${esc(r.title)}</b><div class="small">${esc(r.source)} · ${esc(r.when_label||r.when||"")}</div></div>`)}</section>
-      <section class="sec wide"><h2>Task list, by what moves money</h2>${listSec(s.tasks,"No open tasks to show.", t=>`<div class="item"><b>${esc(t.bot||"")}</b> · ${esc(t.title)}<div class="small">${esc(t.why||"")} ${t.kind?`· ${esc(t.kind)}`:""}</div></div>`)}</section>
+      <section class="sec wide"><h2>Task list, by what moves money</h2>${listSec(s.tasks,"No open tasks to show.", t=>`<div class="item${isStalled(t)?" stalledi":""}"><b>${esc(t.bot||"")}</b> · ${esc(t.title)}<div class="small">${esc(t.why||"")} ${t.kind?`· ${esc(t.kind)}`:""}</div>${waitLine(t.wait)}</div>`)}</section>
       <section class="sec"><h2>Marketing</h2>
-        ${mk.visits?`<div class="kpi">${(mk.visits.total||0).toLocaleString("en-AU")}</div><div class="small">Site visits in total · ${mk.visits.last7||0} in the last 7 days${mk.visits.today?` · ${mk.visits.today.count} so far on ${esc(mk.visits.today.date)}`:""}</div><div class="small">${esc(mk.visits.source||"GoatCounter")}${mk.visits.note?". "+esc(mk.visits.note):""}</div>`:`<p class="muted">Visit counts not connected.</p>`}
-        <div class="item"><b>Facebook</b> ${mk.facebook&&mk.facebook.connected?`<span class="tag stale">Stale</span>`:`<span class="tag stale">Not connected</span>`}
+        ${srcNote("visits")}${mk.visits?`<div class="kpi">${(mk.visits.total||0).toLocaleString("en-AU")}</div><div class="small">Site visits in total · ${mk.visits.last7||0} in the last 7 days${mk.visits.today?` · ${mk.visits.today.count} so far on ${esc(mk.visits.today.date)}`:""}</div><div class="small">${esc(mk.visits.source||"GoatCounter")}${mk.visits.note?". "+esc(mk.visits.note):""}</div>`:`<p class="muted">Visit counts not connected.</p>`}
+        <div class="item"><b>Facebook</b> ${mk.facebook&&mk.facebook.connected?"":`<span class="tag stale">Not connected</span>`}${srcNote("facebook")}
           <div class="small">${mk.facebook&&mk.facebook.followers!=null?`${mk.facebook.followers} followers at last check. `:""}${esc((mk.facebook&& (mk.facebook.note||mk.facebook.read_at))||"")}${mk.facebook&&mk.facebook.last_28_days?` Last 28 days then: ${mk.facebook.last_28_days.views} views, ${mk.facebook.last_28_days.viewers} viewers, ${mk.facebook.last_28_days.content_interactions} interactions (${esc(mk.facebook.last_28_days.window||"")}).`:""}</div>
         </div>
-        <div class="item"><b>Instagram</b> <span class="tag stale">Not connected</span><div class="small">${esc((mk.instagram&&mk.instagram.note)||"Not connected.")}</div></div>
+        <div class="item"><b>Instagram</b> ${srcNote("instagram")}<div class="small">${esc((mk.instagram&&mk.instagram.note)||"Not connected.")}</div></div>
         ${(mk.working||[]).map(w=>`<div class="item"><b>What's working</b><div class="small">${esc(w)}</div></div>`).join("")}
         ${(mk.do_more||[]).map(w=>`<div class="item"><b>What to do more of</b><div class="small">${esc(w)}</div></div>`).join("")}
       </section>
-      <section class="sec"><h2>Agent activity, last 24h</h2>
+      <section class="sec"><h2>Agent activity, last 24h</h2>${srcNote("git")}
         ${Object.keys(act.by_bot||{}).length?Object.entries(act.by_bot).map(([b,items])=>`<div class="item"><b>${esc(b)}</b>${items.map(i=>`<div class="small">${esc(i)}</div>`).join("")}</div>`).join(""):`<p class="muted">No shipped items in the last 24 hours to show from git.</p>`}
         ${(act.flags||[]).map(f=>`<div class="item"><b>${esc(f.action)}</b> · ${esc(f.what)}<div class="small">${esc(f.why)}</div></div>`).join("")}
         ${act.credit_note?`<div class="small">${esc(act.credit_note)}</div>`:""}
+      </section>
+      <section class="sec wide"><h2>Where this data came from</h2>
+        <div class="small">Each source shows when it was last read. Over 24 hours old, or never read, it says so instead of looking empty.</div>
+        ${sourcesSec(s.sources)}
       </section>
       <section class="sec wide"><h2>Suggested automations</h2>
         ${listSec(s.automations,"Nothing to suggest yet.", a=>`<div class="item"><b>${esc(a.pattern)}</b><div class="small">${esc(a.automate)}</div></div>`)}
@@ -336,8 +527,44 @@ function render(){
   root.querySelectorAll("[data-mic]").forEach(btn=>{
     btn.onclick=()=>listenTo(btn.getAttribute("data-mic"));
   });
+  root.querySelectorAll("[data-send-item]").forEach(btn=>{
+    btn.onclick=()=>sendItem(findItem(btn.getAttribute("data-send-item")));
+  });
+  root.querySelectorAll("[data-run]").forEach(btn=>{
+    btn.onclick=()=>{
+      const item=findItem(btn.getAttribute("data-run"));
+      const act=((item&&item.actions)||[]).find(a=>a.id===btn.getAttribute("data-act-id"));
+      runAction(item, act);
+    };
+  });
+  root.querySelectorAll("[data-pick]").forEach(btn=>{
+    btn.onclick=()=>{
+      const key=btn.getAttribute("data-pick");
+      const inp=root.querySelector(`[data-upload="${CSS.escape(key)}"]`);
+      if(inp) inp.click();
+    };
+  });
+  root.querySelectorAll("[data-upload]").forEach(inp=>{
+    inp.onchange=()=>{
+      const key=inp.getAttribute("data-upload");
+      const add=[...inp.files];
+      state.pending[key]=(state.pending[key]||[]).concat(add);
+      inp.value="";
+      render();
+    };
+  });
+  root.querySelectorAll("[data-drop-file]").forEach(btn=>{
+    btn.onclick=()=>{
+      const key=btn.getAttribute("data-drop-file");
+      const idx=Number(btn.getAttribute("data-idx"));
+      const files=state.pending[key]||[];
+      files.splice(idx,1);
+      state.pending[key]=files;
+      render();
+    };
+  });
 }
-window.state=state; window.render=render; window.sendAnswer=sendAnswer; window.loadState=loadState;
+window.state=state; window.render=render; window.sendAnswer=sendAnswer; window.sendItem=sendItem; window.runAction=runAction; window.loadState=loadState;
 window.speakDecisions=speakDecisions; window.stopSpeaking=stopSpeaking;
 if(!window.__hudSpeakBound){
   window.__hudSpeakBound=true;
