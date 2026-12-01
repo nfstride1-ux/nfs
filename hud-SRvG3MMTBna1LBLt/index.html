@@ -77,7 +77,7 @@ function perthLabel(iso){
   return d.toLocaleString("en-AU",{timeZone:"Australia/Perth", weekday:"short", day:"numeric", month:"short", hour:"numeric", minute:"2-digit"})+" Perth";
 }
 const $ = (s,e=document) => e.querySelector(s);
-let state = {snapshot:null, answers:[], loading:false, error:"", drafts:{}, listenKey:null};
+let state = {snapshot:null, answers:[], loading:false, error:"", drafts:{}, listenKey:null, speaking:false};
 
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]))}
 function money(n, cur="AUD"){ if(n==null||n==="") return "—";
@@ -148,7 +148,25 @@ function toast(msg){
   el.textContent=msg; el.style.display="block";
   clearTimeout(toast._t); toast._t=setTimeout(()=>el.style.display="none",5000);
 }
+function syncSpeakButton(){
+  const btn=$("#speak");
+  if(!btn) return;
+  btn.textContent=state.speaking?"Stop":"Read decisions";
+  btn.setAttribute("aria-label", state.speaking?"Stop reading":"Read decisions");
+}
+function stopSpeaking(){
+  const u=window.speechSynthesis;
+  if(u){
+    try{ u.pause(); }catch(e){}
+    try{ u.cancel(); }catch(e){}
+  }
+  state.speaking=false;
+  syncSpeakButton();
+}
 function speakDecisions(){
+  const u=window.speechSynthesis;
+  if(!u){toast("This browser cannot read aloud."); return;}
+  if(state.speaking || u.speaking || u.pending){ stopSpeaking(); return; }
   const s=state.snapshot||{}; const asks=(s.asks||[]).filter(a=>!isCleared(a));
   const cash=(s.cash&&s.cash.items)||[];
   const overdue=cash.filter(c=>c.status==="overdue");
@@ -156,8 +174,14 @@ function speakDecisions(){
   asks.slice(0,8).forEach((a,i)=>{t+=(i+1)+". From "+(a.bot||"a bot")+": "+(a.summary||"")+". "});
   if(overdue.length){ t+=" Overdue cash: "+overdue.map(c=>c.name+" "+money(c.amount)).join(", ")+". "; }
   const mon=s.money||{}; t+=" Money kept so far is "+money(mon.total_kept_aud)+". Stripe net is "+money((mon.stripe||{}).net_received_aud)+". ";
-  const u=window.speechSynthesis; if(!u){toast("This browser cannot read aloud."); return;}
-  u.cancel(); const x=new SpeechSynthesisUtterance(t); x.lang="en-AU"; u.speak(x);
+  stopSpeaking();
+  const x=new SpeechSynthesisUtterance(t);
+  x.lang="en-AU";
+  x.onend=()=>{ state.speaking=false; syncSpeakButton(); };
+  x.onerror=()=>{ state.speaking=false; syncSpeakButton(); };
+  state.speaking=true;
+  syncSpeakButton();
+  u.speak(x);
 }
 function canListen(){return !!(window.SpeechRecognition||window.webkitSpeechRecognition)}
 function listenTo(key){
@@ -259,7 +283,7 @@ function render(){
     <div class="bar">
       <div><h1>NFS Command Center</h1><div class="sub">${esc(s.synced_label||"Not yet synced")}${state.loading?" · loading…":""}</div></div>
       <div class="btns">
-        <button type="button" class="ghost" id="speak">Read decisions</button>
+        <button type="button" class="ghost" id="speak">${state.speaking?"Stop":"Read decisions"}</button>
         <button type="button" id="sync">Sync</button>
       </div>
     </div>
@@ -294,8 +318,9 @@ function render(){
     </div>
     <p class="small">Business only. No trading. Figures are real or marked not connected. The page does not refresh itself — press Sync. Voice uses the free tools in your browser and does not use credits. Voice typing works best in Chrome or Edge.</p>
   `;
-  $("#sync").onclick=()=>loadState();
+  $("#sync").onclick=()=>{ stopSpeaking(); loadState(); };
   $("#speak").onclick=speakDecisions;
+  syncSpeakButton();
   root.querySelectorAll("[data-draft]").forEach(inp=>{
     inp.addEventListener("input",()=>{state.drafts[inp.getAttribute("data-draft")]=inp.value});
   });
@@ -313,6 +338,14 @@ function render(){
   });
 }
 window.state=state; window.render=render; window.sendAnswer=sendAnswer; window.loadState=loadState;
+window.speakDecisions=speakDecisions; window.stopSpeaking=stopSpeaking;
+if(!window.__hudSpeakBound){
+  window.__hudSpeakBound=true;
+  document.addEventListener("keydown",e=>{ if(e.key==="Escape") stopSpeaking(); });
+  document.addEventListener("visibilitychange",()=>{ if(document.hidden) stopSpeaking(); });
+  window.addEventListener("pagehide",stopSpeaking);
+  window.addEventListener("beforeunload",stopSpeaking);
+}
 if(!canListen()){ /* keep mic buttons; they explain the fallback */ }
 loadState();
 </script>
