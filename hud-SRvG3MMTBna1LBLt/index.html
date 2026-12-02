@@ -334,9 +334,15 @@ function listenTo(key){
   rec.onend=()=>{state.listenKey=null; render();};
   state.listenKey=key; rec.start(); render();
 }
+function isDeferredAnswer(text){
+  return /^\s*(not yet|keep it paused|on hold for now|on hold\b)/i.test(String(text||""));
+}
 function isCleared(ask){
   const rec=recOf(ask.key);
-  return !!(rec && rec.delivered_at);
+  if(!rec || !rec.delivered_at) return false;
+  // A "not yet" / "on hold" answer is delivered, but the question is still waiting on Nathe.
+  if(ask && (ask.status==="deferred" || ask.last_answer || isDeferredAnswer(rec.answer))) return false;
+  return true;
 }
 function isSent(ask){
   const rec=recOf(ask.key);
@@ -369,14 +375,18 @@ function askCard(a){
   const box=sent?"":`<div class="row"><input type="text" data-draft="${esc(a.key)}" value="${esc(state.drafts[a.key]||"")}" placeholder="Type my own answer" aria-label="Answer for ${esc(a.bot)}"><button type="button" class="mic ghost" data-mic="${esc(a.key)}" aria-label="Speak answer">${state.listenKey===a.key?"Listening…":"Mic"}</button><button type="button" data-sendown="${esc(a.key)}">Send</button></div>`;
   const tag=sent?`<span class="tag sent">Sent</span> <span class="small">Saved. It clears on Sync once the bot has it.</span>`:"";
   const maybe=a.status==="maybe answered"?`<span class="tag stale">Maybe answered earlier</span>`:"";
+  const deferred=a.status==="deferred"||a.last_answer||(rec&&isDeferredAnswer(rec.answer));
+  const deferTag=deferred?`<span class="tag stale">You said ${esc(a.last_answer||(rec&&rec.answer)||"not yet")}</span>`:"";
+  const chat=a.link||(a.botId?("grokbot://app/v1/agent?id="+a.botId):"");
+  const open=chat?`<div class="row" style="margin-top:8px"><a class="btn ghost" href="${esc(chat)}">Open ${esc(a.bot||"the bot")}'s chat</a></div>`:"";
   return `<div class="card${sent?" sent":(a.status==="maybe answered"?" maybe":"")}${isStalled(a)?" stalledc":""}">
     <div class="who"><span class="bot">${esc(a.bot||"Bot")}</span><span>${esc(a.asked_label||"")}</span></div>
     <div>${esc(a.summary||"")}</div>
     ${waitLine(a.wait)}
     ${a.note?`<div class="small" style="margin-top:4px">${esc(a.note)}</div>`:""}
-    <div style="margin-top:6px">${maybe} ${tag}</div>
+    <div style="margin-top:6px">${maybe} ${deferTag} ${tag}</div>
     ${sent&&rec?`<div class="small" style="margin-top:6px">Your answer: ${esc(rec.answer)}</div>`:""}
-    ${opts}${box}
+    ${opts}${box}${open}
   </div>`;
 }
 function moneySec(m){
