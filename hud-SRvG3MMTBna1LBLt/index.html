@@ -416,6 +416,19 @@ function cashSec0(c){
   html+=`<p class="small">From ${esc(c.source||"NFS Books")}${c.generated_at?" · list made "+esc(perthLabel(c.generated_at)):""}. Re-read on each Sync.</p>`;
   return html;
 }
+
+function taskItem(t){
+  if(!t) return "";
+  const chat=t.link||(t.botId?("grokbot://app/v1/agent?id="+t.botId):"");
+  const open=chat?`<a class="btn ghost" href="${esc(chat)}">Open ${esc(t.bot||"the bot")}'s chat</a>`:"";
+  return `<div class="item${isStalled(t)?" stalledi":""}">
+    <div class="who"><span class="bot">${esc(t.bot||"")}</span>${t.status?`<span class="tag readok">${esc(t.status)}</span>`:""}</div>
+    <div><b>${esc(t.title||"")}</b></div>
+    <div class="small">${esc(t.why||"")}${t.kind?` · ${esc(t.kind)}`:""}${t.when?` · ${esc(t.when)}`:""}</div>
+    ${waitLine(t.wait)}
+    ${open?`<div class="row" style="margin-top:8px">${open}</div>`:""}
+  </div>`;
+}
 function listSec(rows, empty, fmt){
   if(!rows||!rows.length) return `<p class="muted">${esc(empty)}</p>`;
   return rows.map(fmt).join("");
@@ -484,7 +497,9 @@ function render(){
       <section class="sec"><h2>Money coming in</h2>${moneySec(s.money)}</section>
       <section class="sec"><h2>7-day cash</h2>${cashSec(s.cash)}</section>
       <section class="sec wide"><h2>Recently completed</h2>${listSec(s.completed,"Nothing shipped to show.", r=>`<div class="item"><b>${esc(r.title)}</b><div class="small">${esc(r.source)} · ${esc(r.when_label||r.when||"")}</div></div>`)}</section>
-      <section class="sec wide"><h2>Task list, by what moves money</h2>${listSec(s.tasks,"No open tasks to show.", t=>`<div class="item${isStalled(t)?" stalledi":""}"><b>${esc(t.bot||"")}</b> · ${esc(t.title)}<div class="small">${esc(t.why||"")} ${t.kind?`· ${esc(t.kind)}`:""}</div>${waitLine(t.wait)}</div>`)}</section>
+      <section class="sec wide"><h2>Task list, by what moves money</h2>
+        <div class="small">${(s.tasks||[]).length?`${s.tasks.length} open ${(s.tasks.length===1)?"task":"tasks"} · owner first, then a link to that bot's chat`:""}</div>
+        ${listSec(s.tasks,"No open tasks to show.", taskItem)}</section>
       <section class="sec"><h2>Marketing</h2>
         ${srcNote("visits")}${mk.visits?`<div class="kpi">${(mk.visits.total||0).toLocaleString("en-AU")}</div><div class="small">Site visits in total · ${mk.visits.last7||0} in the last 7 days${mk.visits.today?` · ${mk.visits.today.count} so far on ${esc(mk.visits.today.date)}`:""}</div><div class="small">${esc(mk.visits.source||"GoatCounter")}${mk.visits.note?". "+esc(mk.visits.note):""}</div>`:`<p class="muted">Visit counts not connected.</p>`}
         <div class="item"><b>Facebook</b> ${mk.facebook&&mk.facebook.connected?"":`<span class="tag stale">Not connected</span>`}${srcNote("facebook")}
