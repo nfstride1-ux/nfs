@@ -112,6 +112,43 @@
   }
 
   var form = document.getElementById("contactForm");
+  var submitBtn = document.getElementById("submitBtn");
+  var formStatus = document.getElementById("formStatus");
+  var formNext = document.getElementById("formNext");
+  var formUrl = document.getElementById("formUrl");
+
+  function setFormStatus(message, kind) {
+    if (!formStatus) return;
+    formStatus.hidden = !message;
+    formStatus.textContent = message || "";
+    formStatus.classList.toggle("is-error", kind === "error");
+    formStatus.classList.toggle("is-success", kind === "success");
+  }
+
+  function resetSubmitBtn() {
+    if (!submitBtn) return;
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Get a quote";
+  }
+
+  if (formNext) {
+    formNext.value = "https://nfsbricklaying.org/?quote=sent#contact";
+  }
+  if (formUrl) {
+    formUrl.value = "https://nfsbricklaying.org/";
+  }
+
+  try {
+    var params = new URLSearchParams(location.search);
+    if (params.get("quote") === "sent") {
+      setFormStatus("Thanks — your quote request has been sent. We’ll get back to you.", "success");
+    }
+  } catch (err) {}
+
+  window.addEventListener("pageshow", function () {
+    resetSubmitBtn();
+  });
+
   if (form) {
     form.addEventListener("submit", function (e) {
       var name = (form.name.value || "").trim();
@@ -121,18 +158,20 @@
 
       if (!name || !phone || !message) {
         e.preventDefault();
-        alert("Please fill in your name, phone, and project details.");
+        setFormStatus("Please fill in your name, phone, and project details.", "error");
+        resetSubmitBtn();
         return;
       }
       if (file && (!isPdf(file) || file.size > MAX_BYTES)) {
         e.preventDefault();
-        alert("Plans must be a PDF under 10 MB.");
+        setFormStatus("Plans must be a PDF under 10 MB.", "error");
+        resetSubmitBtn();
         return;
       }
-      var btn = document.getElementById("submitBtn");
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = "Sending…";
+      setFormStatus("Sending your quote request…", "");
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Sending…";
       }
       /* allow native FormSubmit POST so the PDF is attached */
     });
