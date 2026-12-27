@@ -716,6 +716,7 @@ a {
   width: 100%;
   padding: 0.75rem 0.9rem;
   font: inherit;
+  font-size: 16px;
   color: var(--text);
   background: rgba(5, 7, 11, 0.75);
   border: 1px solid rgba(232, 238, 247, 0.12);
@@ -803,6 +804,27 @@ a {
   text-align: center;
 }
 
+.form__status {
+  margin: 0.85rem 0 0;
+  font-size: 0.88rem;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.form__status.is-error {
+  color: #ff9b7a;
+}
+
+.form__status.is-success {
+  color: var(--cyan-glow);
+}
+
+.btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+  transform: none;
+}
+
 /* Footer */
 .footer {
   position: relative;
@@ -842,9 +864,27 @@ a {
   color: var(--text-muted);
 }
 
-.footer__meta a {
+.footer__meta a,
+.footer__contact a {
   color: var(--cyan-glow);
   font-weight: 600;
+}
+
+.footer__contact {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.35rem 0.85rem;
+  margin: 0 0 1.5rem;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.footer__contact span::before {
+  content: "·";
+  margin-right: 0.85rem;
+  color: #4a5568;
 }
 
 .footer__copy {
@@ -925,8 +965,7 @@ a {
     gap: 0.35rem 1.25rem;
   }
 
-  .footer__meta span + span::before,
-  .footer__meta a + span::before {
+  .footer__meta span + span::before {
     content: "·";
     margin-right: 1.25rem;
     color: #4a5568;
@@ -1058,6 +1097,63 @@ a {
 .card--feature-walls {
   background-image: url("media/services/feature-wall-recycled.jpg");
   background-position: 30% 35%;
+}
+
+.card--bbq {
+  background-image: url("media/services/screen-walls.jpg");
+  background-position: 50% 45%;
+}
+
+.card--repointing {
+  background-image: url("media/services/repairs.jpg");
+  background-position: 42% 28%;
+}
+
+.card--piers {
+  background-image: url("media/services/extensions.jpg");
+  background-position: 55% 70%;
+}
+
+/* Areas we serve */
+.section--areas {
+  max-width: none;
+  padding: 0;
+  background:
+    radial-gradient(ellipse 55% 70% at 0% 40%, rgba(0, 180, 255, 0.1), transparent 55%),
+    var(--bg-deep);
+  border-block: 1px solid var(--border);
+}
+
+.areas {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 4.5rem 1.25rem;
+}
+
+.areas__copy {
+  max-width: 720px;
+  margin: 0 auto 1.75rem;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.areas__list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.areas__list li {
+  padding: 0.45rem 0.9rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(18, 24, 33, 0.88);
+  color: var(--silver);
+  font-size: 0.88rem;
 }
 
 @media (max-width: 639px) {
